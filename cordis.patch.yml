@@ -1,0 +1,15 @@
+# ============================================================================
+# dsh-conversation-history — DSH bundle patch
+# ============================================================================
+# 给模型装上「翻看之前对话」的能力：三个工具（history_list / history_search /
+# history_read）挂在每个 Agent 的上下文里，数据来自 harness 自带的 sessionQuery
+# 服务（SQLite 会话索引），不解析日志文件、不依赖任何路径。
+#
+# 安装方式：
+#   dsh plugin --profile desktop add <本目录绝对路径>
+# 或由 DeepSeek Harness 的插件管理面板安装（install_bundle）。
+# ============================================================================
+
+- insert:
+    - id: conversation-history
+      name: dsh-conversation-history

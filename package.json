@@ -1,0 +1,50 @@
+{
+  "name": "dsh-conversation-history",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "PUBLISH.md",
+    "LICENSE"
+  ],
+  "description": "Let the model browse, search and read previous conversations from inside the current one (history_list / history_search / history_read).",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek",
+    "deepseek-harness",
+    "conversation",
+    "history",
+    "search",
+    "session"
+  ],
+  "author": "dRcLoD <xaoyaobb@126.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dRcLoD/dsh-conversation-history.git"
+  },
+  "homepage": "https://github.com/dRcLoD/dsh-conversation-history#readme",
+  "bugs": {
+    "url": "https://github.com/dRcLoD/dsh-conversation-history/issues"
+  },
+  "engines": {
+    "dsh": ">=0.2.1-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
