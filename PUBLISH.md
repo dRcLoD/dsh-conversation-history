@@ -27,7 +27,7 @@ dsh plugin --profile desktop add file:/绝对/路径/dsh-conversation-history-0.
 
 **实测记录**：用插件管理器从 tgz 安装后，`node_modules/dsh-conversation-history` 是一份真实目录（不是软链），`history_list / history_search / history_read` 三个工具全部正常注册。所以这条路是通的。
 
-> ⚠️ 发之前把 `package.json` 里的 `your-github-name` 换成你自己的，否则 README/仓库链接是假的。
+> ✅ 已发布：`package.json` 已填真实仓库 `dRcLoD/dsh-conversation-history`，无需再改占位符。
 
 ## B. 发布到 npm（一次发布，全世界一条命令）
 
