@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Conversation History",
-    "description": "Lets the model browse, full-text search and read previous conversations from inside the current one."
+    "title": "Conversation History & Memory",
+    "description": "Lets the model browse, full-text search and read previous conversations, and keep durable long-term memory across conversations (memory tool)."
   }
 }

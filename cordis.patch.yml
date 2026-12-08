@@ -1,12 +1,26 @@
 # ============================================================================
 # dsh-conversation-history — DSH bundle patch
 # ============================================================================
-# 给模型装上「翻看之前对话」的能力：三个工具（history_list / history_search /
-# history_read）挂在每个 Agent 的上下文里，数据来自 harness 自带的 sessionQuery
-# 服务（SQLite 会话索引），不解析日志文件、不依赖任何路径。
+# 两件事，都挂在每个 Agent 的上下文里：
+#
+#   1) 翻看之前的对话：
+#        history_list / history_search / history_read
+#      数据来自 harness 自带的 sessionQuery 服务（SQLite 会话索引），
+#      不解析日志文件、不依赖任何路径。
+#
+#   2) 跨会话长期记忆：
+#        memory（remember / search / recall / list / adopt / forget / status）
+#      存放在 ~/.dsh/memory/memories.json（原子写 + .bak 备份），
+#      并把「生效」记忆的精简摘录通过 systemPrompt.context 注入每一轮提示词，
+#      预算默认 400 字符。密码类信息不落此库（secretPolicy 默认 deny）。
+#
+# 可调项（当前由代码默认值 / 环境变量提供）：
+#   DSH_MEMORY_DIR   记忆库目录，默认 ~/.dsh/memory
+#   其余（autoRemember=draft、injectionBudget=400、captureMinToolCalls=5、
+#   secretPolicy=deny）计划在 0.3 通过插件 config 暴露。
 #
 # 安装方式：
-#   dsh plugin --profile desktop add <本目录绝对路径>
+#   dsh plugin --profile desktop add <目录或 tgz>
 # 或由 DeepSeek Harness 的插件管理面板安装（install_bundle）。
 # ============================================================================
 

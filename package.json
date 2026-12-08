@@ -1,6 +1,6 @@
 {
   "name": "dsh-conversation-history",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -10,6 +10,7 @@
   },
   "files": [
     "index.js",
+    "lib",
     "cordis.patch.yml",
     "locale",
     "icon.svg",
@@ -17,7 +18,7 @@
     "PUBLISH.md",
     "LICENSE"
   ],
-  "description": "Let the model browse, search and read previous conversations from inside the current one (history_list / history_search / history_read).",
+  "description": "Let the model browse, search and read previous conversations (history_list / history_search / history_read) and keep durable long-term memory across conversations (memory).",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -27,6 +28,7 @@
     "conversation",
     "history",
     "search",
+    "memory",
     "session"
   ],
   "author": "dRcLoD <xaoyaobb@126.com>",

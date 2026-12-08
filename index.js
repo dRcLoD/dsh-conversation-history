@@ -1,15 +1,20 @@
 /**
  * dsh-conversation-history
  *
- * Gives the model three tools so it can look back at *previous* conversations
- * from inside the current one:
+ * Two capabilities, both registered per Agent:
  *
- *   history_list    list recent conversations (newest first)
- *   history_search  full-text search across conversations, or inside one
- *   history_read    read a conversation transcript
+ * 1. Looking back at *previous* conversations:
+ *      history_list    list recent conversations (newest first)
+ *      history_search  full-text search across conversations, or inside one
+ *      history_read    read a conversation transcript
+ *    Served by the harness's own `sessionQuery` service (SQLite session index),
+ *    so no log parsing or file paths are involved.
  *
- * Everything is served by the harness's own `sessionQuery` service (backed by
- * the SQLite session index), so no log parsing or file paths are involved.
+ * 2. Long-term memory that survives across conversations:
+ *      memory          remember / search / recall / list / adopt / forget
+ *    Backed by a small JSON document under ~/.dsh/memory/memories.json, and
+ *    surfaced to the model every turn through a compact `systemPrompt` context
+ *    block so it knows what it already knows without calling a tool.
  *
  * Tools are registered inside each Agent's own context: a context-global
  * registration is not visible to a Session.
@@ -19,6 +24,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { createMemoryStore, defaultMemoryDir } from './lib/memory-store.js'
 
 export const name = 'conversation-history'
 export const inject = ['tools', 'sessionQuery']
@@ -436,9 +443,204 @@ function buildTools(sessionQuery, defineTool) {
   return [historyList, historySearch, historyRead]
 }
 
+const DEFAULT_INJECTION_BUDGET = 400
+const DEFAULT_MIN_TOOL_CALLS = 5
+
+const KIND_LABEL = {
+  fact: '事实',
+  account: '账号',
+  preference: '偏好',
+  project: '项目',
+  decision: '决策',
+  pitfall: '坑',
+}
+
+const STATUS_LABEL = { active: '生效', draft: '草稿', deleted: '已删除' }
+
+/** Plugin options with defaults; every field is optional in the bundle patch. */
+function normalizeOptions(config) {
+  const raw = config !== null && typeof config === 'object' ? config : {}
+  const budget = Number(raw.injectionBudget)
+  const minCalls = Number(raw.captureMinToolCalls)
+  return {
+    memoryDir: typeof raw.memoryDir === 'string' && raw.memoryDir.trim() !== '' ? raw.memoryDir.trim() : defaultMemoryDir(),
+    autoRemember: ['off', 'draft', 'auto'].includes(raw.autoRemember) ? raw.autoRemember : 'draft',
+    secretPolicy: ['deny', 'ask', 'allow'].includes(raw.secretPolicy) ? raw.secretPolicy : 'deny',
+    injectionBudget: Number.isFinite(budget) ? Math.min(Math.max(budget, 0), 4000) : DEFAULT_INJECTION_BUDGET,
+    captureMinToolCalls: Number.isFinite(minCalls) ? Math.min(Math.max(minCalls, 1), 100) : DEFAULT_MIN_TOOL_CALLS,
+  }
+}
+
+function rowLine(row) {
+  const label = KIND_LABEL[row.kind] ?? row.kind
+  const status = row.status === 'active' ? '' : `（${STATUS_LABEL[row.status] ?? row.status}）`
+  return `- [${label}] ${row.title}${status} — ${row.id}`
+}
+
+function buildMemoryTool(store, defineTool, options) {
+  return defineTool({
+    name: 'memory',
+    description:
+      'Long-term memory shared by every conversation (persisted on this machine under the user\'s .dsh directory). '
+      + 'A compact excerpt of active memories is already injected into your prompt each turn; use this tool when you need more. '
+      + 'Actions: remember (write one durable fact — account names, environment quirks, user preferences, decisions and their reasons, hard-won pitfalls; '
+      + 'NOT passwords and NOT one-off details), search (keyword lookup), recall (full text of one id), list (what is stored), '
+      + 'adopt (promote a draft to active), forget (soft delete), status (counts and the injected excerpt). '
+      + 'Prefer one precise record over many vague ones; update an existing record instead of duplicating it.',
+    parameters: {
+      action: {
+        type: 'string',
+        required: true,
+        description: 'remember | search | recall | list | adopt | forget | status',
+      },
+      id: { type: 'string', description: 'Memory id (for recall / adopt / forget).' },
+      kind: { type: 'string', description: 'fact | account | preference | project | decision | pitfall (default fact).' },
+      title: { type: 'string', description: 'One-line title. Re-using an existing title updates that record.' },
+      body: { type: 'string', description: 'The full content — what future-you needs to know, including why.' },
+      tags: { type: 'string', description: 'Comma-separated tags, e.g. "网站,账号".' },
+      query: { type: 'string', description: 'Keywords for search.' },
+      scope: { type: 'string', description: 'global (default) | project.' },
+      status: { type: 'string', description: 'active (default — in force immediately) | draft (waiting for adoption).' },
+      include_deleted: { type: 'boolean', description: 'Include soft-deleted records in list/search.' },
+      limit: { type: 'number', description: 'Max rows (default 10 for search, 30 for list).' },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          ok: { type: 'boolean', required: true },
+          action: { type: 'string' },
+          text: { type: 'string' },
+        },
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: value.text ?? '' }]
+      },
+    },
+    async execute(args, exec) {
+      const action = String(args?.action ?? '').trim().toLowerCase()
+      const fail = (message) => ({ ok: false, action, text: `memory ${action || '?'} 失败：${message}` })
+      try {
+        switch (action) {
+          case 'remember': {
+            const result = await store.remember({
+              kind: String(args?.kind ?? 'fact'),
+              title: args?.title,
+              body: args?.body,
+              tags: args?.tags,
+              scope: args?.scope,
+              status: args?.status,
+              cwd: typeof exec?.cwd === 'string' ? exec.cwd : undefined,
+              source: 'model',
+            })
+            const row = result.memory
+            const verb = result.updated ? '已更新' : '已记住'
+            const where = [row.scope === 'project' ? '项目级' : '全局', STATUS_LABEL[row.status] ?? row.status].join(' · ')
+            return {
+              ok: true,
+              action,
+              text: `${verb} [${KIND_LABEL[row.kind] ?? row.kind}] ${row.title}\n`
+                + `id: ${row.id}（${where}）\n`
+                + `${clip(row.body, 600)}`,
+            }
+          }
+          case 'search': {
+            const query = String(args?.query ?? '').trim()
+            if (query === '') return fail('query 不能为空')
+            const limit = Math.min(Math.max(Number(args?.limit ?? 10) || 10, 1), 50)
+            const hits = store.search(query, {
+              limit,
+              includeDeleted: args?.include_deleted === true,
+              ...(typeof args?.kind === 'string' && args.kind.trim() !== '' ? { kind: args.kind.trim() } : {}),
+            })
+            if (hits.length === 0) {
+              return { ok: true, action, text: `没有找到包含「${query}」的记忆（共 ${store.counts().active} 条生效记忆）。` }
+            }
+            const lines = hits.map((hit) => `${rowLine(hit.row)}\n  ${clip(hit.snippet, 260)}`)
+            return {
+              ok: true,
+              action,
+              text: `命中 ${hits.length} 条（关键词「${query}」）：\n${lines.join('\n')}\n\n用 recall + id 取全文。`,
+            }
+          }
+          case 'recall': {
+            const id = String(args?.id ?? '').trim()
+            if (id === '') return fail('id 不能为空')
+            const row = await store.touch(id)
+            if (row === undefined) return fail(`找不到 id=${id}`)
+            const head = `[${KIND_LABEL[row.kind] ?? row.kind}] ${row.title} — ${row.id}`
+            const meta = [
+              `状态: ${STATUS_LABEL[row.status] ?? row.status}`,
+              `范围: ${row.scope === 'project' ? `项目级（${row.cwd ?? '当前目录'}）` : '全局'}`,
+              row.tags.length > 0 ? `标签: ${row.tags.join(', ')}` : '',
+              `创建: ${formatTime(row.createdAt)}`,
+              `更新: ${formatTime(row.updatedAt)}`,
+            ].filter(Boolean).join(' · ')
+            return { ok: true, action, text: `${head}\n${meta}\n\n${row.body || '(无正文)'}` }
+          }
+          case 'list': {
+            const limit = Math.min(Math.max(Number(args?.limit ?? 30) || 30, 1), 100)
+            const counts = store.counts()
+            const rows = store.all({ includeDeleted: args?.include_deleted === true }).slice(0, limit)
+            if (rows.length === 0) {
+              return { ok: true, action, text: '记忆库是空的。用 action=remember 写入第一条。' }
+            }
+            const head = `共 ${counts.total} 条（生效 ${counts.active} / 草稿 ${counts.draft}${counts.deleted > 0 ? ` / 已删除 ${counts.deleted}` : ''}）`
+            const groups = new Map()
+            for (const row of rows) {
+              const key = KIND_LABEL[row.kind] ?? row.kind
+              if (!groups.has(key)) groups.set(key, [])
+              groups.get(key).push(row)
+            }
+            const sections = [...groups.entries()].map(([key, items]) => `### ${key}（${items.length}）\n${items.map(rowLine).join('\n')}`)
+            return { ok: true, action, text: `${head}\n\n${sections.join('\n\n')}` }
+          }
+          case 'adopt':
+          case 'forget': {
+            const id = String(args?.id ?? '').trim()
+            if (id === '') return fail('id 不能为空')
+            const status = action === 'adopt' ? 'active' : 'deleted'
+            const row = await store.setStatus(id, status)
+            if (row === undefined) return fail(`找不到 id=${id}`)
+            return {
+              ok: true,
+              action,
+              text: action === 'adopt'
+                ? `已采纳：${row.title}（${row.id}）现在生效，并会进入后续轮次的记忆摘录。`
+                : `已删除：${row.title}（${row.id}）。软删除，可用 include_deleted 查看或再 adopt 回来。`,
+            }
+          }
+          case 'status': {
+            const counts = store.counts()
+            const excerpt = store.indexText(options.injectionBudget)
+            const kinds = Object.entries(counts.byKind).map(([key, value]) => `${KIND_LABEL[key] ?? key} ${value}`).join(' · ') || '无'
+            return {
+              ok: true,
+              action,
+              text: `记忆库: ${store.file}\n`
+                + `条数: ${counts.total}（生效 ${counts.active} / 草稿 ${counts.draft} / 已删除 ${counts.deleted}）\n`
+                + `分布: ${kinds}\n`
+                + `配置: autoRemember=${options.autoRemember} · secretPolicy=${options.secretPolicy} · 注入预算=${options.injectionBudget} 字符\n\n`
+                + `当前注入到每轮提示词的摘录（${excerpt.length} 字符）:\n${excerpt === '' ? '(空 — 没有生效记忆，或预算为 0)' : excerpt}`,
+            }
+          }
+          default:
+            return fail(`未知 action "${action}"，可用：remember / search / recall / list / adopt / forget / status`)
+        }
+      } catch (error) {
+        return fail(String(error?.message ?? error))
+      }
+    },
+  })
+}
+
 export function apply(ctx, config) {
   const attached = new Map()
   let disposed = false
+
+  const options = normalizeOptions(config)
+  const store = createMemoryStore({ dir: options.memoryDir })
 
   const attach = (agent) => {
     if (disposed || agent === null || agent === undefined) return
@@ -449,10 +651,34 @@ export function apply(ctx, config) {
         name: 'conversation-history-agent',
         inject: ['tools', 'sessionQuery'],
         async apply(inner) {
+          const { defineTool } = await kit()
+          const tools = inner.tools ?? inner.get?.('tools')
+          if (tools === null || tools === undefined) return
+
+          // Long-term memory does not depend on the session index.
+          tools.register(buildMemoryTool(store, defineTool, options))
+
+          // Inject a compact memory excerpt into every prompt of this Agent, so
+          // the model knows what it already knows without spending a tool call.
+          const systemPrompt = inner.systemPrompt ?? inner.get?.('systemPrompt')
+          if (systemPrompt !== null && systemPrompt !== undefined && options.injectionBudget > 0) {
+            const register = () => systemPrompt.context({
+              name: 'conversation-history-memory',
+              order: 150,
+              text: () => store.indexText(options.injectionBudget),
+            })
+            try {
+              if (typeof inner.effect === 'function') inner.effect(register)
+              else register()
+            } catch {
+              // An older runtime without prompt contexts still keeps the tool.
+            }
+          }
+
+          // Conversation history needs the session index.
           const sessionQuery = inner.sessionQuery ?? inner.get?.('sessionQuery')
           if (sessionQuery === null || sessionQuery === undefined) return
-          const { defineTool } = await kit()
-          for (const definition of buildTools(sessionQuery, defineTool)) inner.tools.register(definition)
+          for (const definition of buildTools(sessionQuery, defineTool)) tools.register(definition)
         },
       })
       attached.set(agent, fiber)
