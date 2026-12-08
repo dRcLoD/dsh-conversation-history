@@ -2,7 +2,7 @@
 
 四条路，从「最快」到「最有曝光」。**A 已经在本机实测通过**，B/C/D 是发布渠道，命令都给出去了。
 
-先说结论：这个插件是 **零依赖** 的 DSH bundle，打包后 9 KB / 8 个文件，别人只要有 DSH 0.2.1+ 就能装，不需要 Node 工具链、不需要联网 npm、不需要重新编译。
+先说结论：这个插件是 **零依赖** 的 DSH bundle，打包后 20 KB / 10 个文件，别人只要有 DSH 0.2.1+ 就能装，不需要 Node 工具链、不需要联网 npm、不需要重新编译。
 
 ---
 
@@ -13,14 +13,14 @@
 ```bash
 cd dsh-conversation-history
 npm pack --cache .npm-cache --pack-destination ../dist
-# → ../dist/dsh-conversation-history-0.1.0.tgz  （9 KB）
+# → ../dist/dsh-conversation-history-0.2.0.tgz  （20 KB）
 ```
 
 对方拿到 tgz 后，两种装法任选：
 
 ```bash
 # 命令行（profile 名换成对方的：desktop / web / …）
-dsh plugin --profile desktop add file:/绝对/路径/dsh-conversation-history-0.1.0.tgz
+dsh plugin --profile desktop add file:/绝对/路径/dsh-conversation-history-0.2.0.tgz
 ```
 
 或者打开 DeepSeek Harness → 插件面板 → 安装 → 选这个 tgz。
@@ -35,7 +35,7 @@ dsh plugin --profile desktop add file:/绝对/路径/dsh-conversation-history-0.
 
 ```bash
 npm login                      # 一次
-npm publish --access public    # 发布 0.1.0
+npm publish --access public    # 发布 0.2.0
 ```
 
 对方的安装就是一行：
@@ -52,7 +52,7 @@ dsh plugin --profile desktop add dsh-conversation-history
 
 ```bash
 cd dsh-conversation-history
-git init && git add -A && git commit -m "dsh-conversation-history 0.1.0"
+git init && git add -A && git commit -m "dsh-conversation-history 0.2.0"
 git remote add origin https://github.com/<你>/dsh-conversation-history.git
 git push -u origin main
 ```
@@ -112,8 +112,8 @@ added: 2026-12-07
 ## 拿到 tgz 后自检
 
 ```bash
-tar -tzf dsh-conversation-history-0.1.0.tgz     # 应该是 package/ 下 8 个文件
-tar -xOzf dsh-conversation-history-0.1.0.tgz package/package.json | grep -E '"name"|"version"|"private"'
+tar -tzf dsh-conversation-history-0.2.0.tgz     # 应该是 package/ 下 10 个文件
+tar -xOzf dsh-conversation-history-0.2.0.tgz package/package.json | grep -E '"name"|"version"|"private"'
 ```
 
 装好之后，在 DSH 里新开一个对话问一句「我上次都聊过什么？」——模型应该会调 `history_list`。
